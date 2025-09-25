@@ -90,11 +90,158 @@
 )
 
 ;; public functions
-;;
+
+;; Create a new payment stream
+(define-public (create-stream
+        (employee principal)
+        (amount-per-payment uint)
+        (frequency uint)
+        (total-payments uint)
+        (token-contract (optional principal))
+    )
+    (let (
+            (stream-id (var-get next-stream-id))
+            (current-block stacks-block-height)
+            (employer tx-sender)
+        )
+        ;; Validate inputs
+        (asserts! (> amount-per-payment u0) ERR_INVALID_AMOUNT)
+        (asserts! (> total-payments u0) ERR_INVALID_DURATION)
+        (asserts!
+            (or
+                (is-eq frequency FREQ_WEEKLY)
+                (is-eq frequency FREQ_BIWEEKLY)
+                (is-eq frequency FREQ_MONTHLY)
+            )
+            ERR_INVALID_DURATION
+        )
+
+        ;; Create the stream
+        (map-set payment-streams { stream-id: stream-id } {
+            employer: employer,
+            employee: employee,
+            amount-per-payment: amount-per-payment,
+            frequency: frequency,
+            start-block: current-block,
+            total-payments: total-payments,
+            payments-made: u0,
+            status: STATUS_ACTIVE,
+            token-contract: token-contract,
+            created-at: current-block,
+        })
+
+        ;; Update employee streams list
+        (unwrap! (add-stream-to-employee employee stream-id) (err u999))
+
+        ;; Update employer streams list
+        (unwrap! (add-stream-to-employer employer stream-id) (err u999))
+
+        ;; Increment stream ID counter
+        (var-set next-stream-id (+ stream-id u1))
+
+        (ok stream-id)
+    )
+)
+
+;; Pause a payment stream (employer only)
+(define-public (pause-stream (stream-id uint))
+    (let (
+            (stream-data (unwrap! (map-get? payment-streams { stream-id: stream-id })
+                ERR_STREAM_NOT_FOUND
+            ))
+            (employer (get employer stream-data))
+        )
+        ;; Only employer can pause
+        (asserts! (is-eq tx-sender employer) ERR_UNAUTHORIZED)
+
+        ;; Update stream status
+        (map-set payment-streams { stream-id: stream-id }
+            (merge stream-data { status: STATUS_PAUSED })
+        )
+
+        (ok true)
+    )
+)
+
+;; Resume a paused payment stream (employer only)
+(define-public (resume-stream (stream-id uint))
+    (let (
+            (stream-data (unwrap! (map-get? payment-streams { stream-id: stream-id })
+                ERR_STREAM_NOT_FOUND
+            ))
+            (employer (get employer stream-data))
+        )
+        ;; Only employer can resume
+        (asserts! (is-eq tx-sender employer) ERR_UNAUTHORIZED)
+
+        ;; Can only resume paused streams
+        (asserts! (is-eq (get status stream-data) STATUS_PAUSED)
+            ERR_STREAM_INACTIVE
+        )
+
+        ;; Update stream status
+        (map-set payment-streams { stream-id: stream-id }
+            (merge stream-data { status: STATUS_ACTIVE })
+        )
+
+        (ok true)
+    )
+)
+
+;; Cancel a payment stream (employer only)
+(define-public (cancel-stream (stream-id uint))
+    (let (
+            (stream-data (unwrap! (map-get? payment-streams { stream-id: stream-id })
+                ERR_STREAM_NOT_FOUND
+            ))
+            (employer (get employer stream-data))
+        )
+        ;; Only employer can cancel
+        (asserts! (is-eq tx-sender employer) ERR_UNAUTHORIZED)
+
+        ;; Update stream status
+        (map-set payment-streams { stream-id: stream-id }
+            (merge stream-data { status: STATUS_CANCELLED })
+        )
+
+        (ok true)
+    )
+)
 
 ;; read only functions
 ;;
 
 ;; private functions
-;;
+
+;; Add stream to employee's list
+(define-private (add-stream-to-employee
+        (employee principal)
+        (stream-id uint)
+    )
+    (let (
+            (current-streams (default-to { stream-ids: (list) }
+                (map-get? employee-streams { employee: employee })
+            ))
+            (stream-list (get stream-ids current-streams))
+        )
+        (map-set employee-streams { employee: employee } { stream-ids: (unwrap! (as-max-len? (append stream-list stream-id) u50) (err u999)) })
+        (ok true)
+    )
+)
+
+;; Add stream to employer's list
+(define-private (add-stream-to-employer
+        (employer principal)
+        (stream-id uint)
+    )
+    (let (
+            (current-streams (default-to { stream-ids: (list) }
+                (map-get? employer-streams { employer: employer })
+            ))
+            (stream-list (get stream-ids current-streams))
+        )
+        (map-set employer-streams { employer: employer } { stream-ids: (unwrap! (as-max-len? (append stream-list stream-id) u100) (err u999)) })
+        (ok true)
+    )
+)
 
